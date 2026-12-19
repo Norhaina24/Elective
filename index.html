@@ -1,9 +1,12 @@
+
 <!DOCTYPE html>
 <html lang="en">
 <head>
-    <meta charset="utf-8">
+    <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+
     <title>Color Wheel Analyzer</title>
+
     <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -13,12 +16,12 @@
     <div class="stage">
         <canvas id="view" width="640" height="480"></canvas>
         <div class="msg" id="msg">
-            Tap "Start camera" to begin.
+            Tap "Start camera" or choose a photo.
         </div>
     </div>
 
     <div class="panel" id="list">
-        <div class="empty">Detected colors will appear here.</div>
+        <div class="mix">Detected colors will appear here.</div>
     </div>
 
     <div class="row">
@@ -29,16 +32,18 @@
     <div class="row">
         <label class="btn">
             Use a photo instead
-            <input type="file" id="photo" accept="image/*" capture="environment">
+            <input type="file" id="photo" accept="image/*">
         </label>
     </div>
 
     <div class="hint">
-        Only the isolated object is scanned. Background pixels are excluded.
-        Each detected color shows its share of the object and the red, green
-        and blue light that mixes to make it.
+        The camera or photo is scanned to detect colors.
+        Each color shows its estimated percentage, RGB values,
+        and red, green, and blue light mix estimates.
+        This browser version does not require a Python server.
     </div>
 
     <script src="script.js"></script>
+
 </body>
 </html>
