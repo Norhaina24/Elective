@@ -1,507 +1,677 @@
 
-const canvas = document.getElementById("view");
-const ctx = canvas.getContext("2d");
+(function () {
 
-const msg = document.getElementById("msg");
-const objectsEl = document.getElementById("objects");
-const resultsEl = document.getElementById("results");
+    const view = document.getElementById("view");
 
-const video = document.createElement("video");
+    const ctx = view.getContext("2d", {
+        willReadFrequently: true
+    });
 
-video.setAttribute("playsinline", "");
-video.muted = true;
+    const msg = document.getElementById("msg");
+    const listEl = document.getElementById("list");
 
-let model = null;
-let stream = null;
-let facing = "environment";
+    const video = document.createElement("video");
 
-let source = "video";
-let currentImage = null;
+    video.setAttribute("playsinline", "");
+    video.muted = true;
 
-let detecting = false;
-let stopped = true;
+    let stream = null;
+    let facing = "environment";
+    let source = null;
+    let raf = 0;
+    let lastAnalysis = 0;
+    let photoImg = null;
 
-const MIN_SCORE = 0.55;
-const MAX_OBJECTS = 5;
+    // Scanning area: center 65% width and 65% height
+    const ROI_WIDTH = 0.65;
+    const ROI_HEIGHT = 0.65;
 
-const tempCanvas = document.createElement("canvas");
-const tempCtx = tempCanvas.getContext("2d", {
-    willReadFrequently: true
-});
+    const MAX_COLORS = 8;
+    const MIN_SHARE = 1.5;
 
-function showMessage(text) {
-    msg.style.display = text ? "flex" : "none";
-    msg.textContent = text || "";
-}
-
-async function loadModel() {
-    try {
-        showMessage("Loading AI Object Detection Model...");
-
-        await tf.ready();
-
-        model = await cocoSsd.load();
-
-        showMessage("AI Model Ready. Start Camera.");
-
-    } catch (error) {
-        showMessage("AI model failed to load. Check your internet connection.");
-    }
-}
-
-function stopCamera() {
-    stopped = true;
-
-    if (stream) {
-        stream.getTracks().forEach(track => track.stop());
-        stream = null;
-    }
-}
-
-async function startCamera() {
-    stopCamera();
-
-    currentImage = null;
-    source = "video";
-
-    if (!model) {
-        showMessage("Please wait. AI model is loading.");
-        return;
+    function setMsg(text) {
+        msg.style.display = text ? "flex" : "none";
+        msg.textContent = text || "";
     }
 
-    if (!navigator.mediaDevices ||
-        !navigator.mediaDevices.getUserMedia) {
+    function stopCamera() {
 
-        showMessage("Camera unavailable. Open using HTTPS or upload a photo.");
-        return;
+        if (stream) {
+
+            stream.getTracks().forEach(track => {
+                track.stop();
+            });
+
+            stream = null;
+        }
+
+        cancelAnimationFrame(raf);
     }
 
-    try {
-        stream = await navigator.mediaDevices.getUserMedia({
-            video: {
-                facingMode: {
-                    ideal: facing
+    async function startCamera() {
+
+        stopCamera();
+
+        photoImg = null;
+
+        if (
+            !navigator.mediaDevices ||
+            !navigator.mediaDevices.getUserMedia
+        ) {
+
+            setMsg(
+                "Camera unavailable. Open this site in Chrome or upload a photo."
+            );
+
+            return;
+        }
+
+        try {
+
+            stream = await navigator.mediaDevices.getUserMedia({
+
+                video: {
+                    facingMode: {
+                        ideal: facing
+                    },
+
+                    width: {
+                        ideal: 1280
+                    },
+
+                    height: {
+                        ideal: 720
+                    }
                 },
-                width: {
-                    ideal: 1280
-                },
-                height: {
-                    ideal: 720
-                }
-            },
-            audio: false
-        });
 
-        video.srcObject = stream;
+                audio: false
 
-        await video.play();
+            });
 
-        stopped = false;
+            video.srcObject = stream;
 
-        showMessage("");
+            await video.play();
 
-        detectLoop();
+            source = "video";
 
-    } catch (error) {
-        showMessage("Camera permission denied or camera unavailable.");
-    }
-}
+            setMsg("");
 
-function flipCamera() {
-    facing = facing === "environment"
-        ? "user"
-        : "environment";
+            loop();
 
-    startCamera();
-}
+        } catch (error) {
 
-function getColorName(r, g, b) {
-    const max = Math.max(r, g, b);
-    const min = Math.min(r, g, b);
+            setMsg(
+                "Camera permission blocked. Allow camera access in browser settings."
+            );
 
-    const delta = max - min;
-
-    if (max < 35) return "Black";
-
-    if (delta < 25) {
-        if (max > 220) return "White";
-        if (max > 150) return "Light Gray";
-        return "Gray";
+        }
     }
 
-    let hue = 0;
+    function rgb2hsv(r, g, b) {
 
-    if (max === r) {
-        hue = ((g - b) / delta) % 6;
-    } else if (max === g) {
-        hue = (b - r) / delta + 2;
-    } else {
-        hue = (r - g) / delta + 4;
+        r /= 255;
+        g /= 255;
+        b /= 255;
+
+        const mx = Math.max(r, g, b);
+        const mn = Math.min(r, g, b);
+
+        const d = mx - mn;
+
+        let h = 0;
+
+        if (d) {
+
+            if (mx === r) {
+                h = ((g - b) / d) % 6;
+            }
+
+            else if (mx === g) {
+                h = (b - r) / d + 2;
+            }
+
+            else {
+                h = (r - g) / d + 4;
+            }
+
+            h *= 60;
+
+            if (h < 0) {
+                h += 360;
+            }
+        }
+
+        return {
+            h: h,
+            s: mx ? d / mx : 0,
+            v: mx
+        };
     }
 
-    hue *= 60;
+    function nameColor(h, s, v) {
 
-    if (hue < 0) hue += 360;
+        if (v < 0.16) {
+            return "Black";
+        }
 
-    if (hue < 15 || hue >= 345) return "Red";
-    if (hue < 40) return "Orange";
-    if (hue < 65) return "Yellow";
-    if (hue < 150) return "Green";
-    if (hue < 195) return "Cyan";
-    if (hue < 250) return "Blue";
-    if (hue < 290) return "Purple";
-    if (hue < 330) return "Magenta";
+        if (s < 0.13) {
+            return v > 0.85 ? "White" : "Gray";
+        }
 
-    return "Pink";
-}
+        if (h >= 345 || h < 15) {
+            return v < 0.45 ? "Maroon" : "Red";
+        }
 
-function analyzeObject(image, box) {
-    const [x, y, w, h] = box;
+        if (h < 45) {
 
-    const sx = Math.max(0, Math.floor(x));
-    const sy = Math.max(0, Math.floor(y));
+            if (v < 0.62) {
+                return "Brown";
+            }
 
-    const sw = Math.min(
-        Math.floor(w),
-        image.width - sx
-    );
+            if (s < 0.5 && v > 0.8) {
+                return "Peach";
+            }
 
-    const sh = Math.min(
-        Math.floor(h),
-        image.height - sy
-    );
+            return "Orange";
+        }
 
-    if (sw <= 0 || sh <= 0) {
-        return [];
+        if (h < 70) {
+
+            if (v < 0.6) {
+                return "Olive";
+            }
+
+            return s < 0.45 && v > 0.8
+                ? "Cream"
+                : "Yellow";
+        }
+
+        if (h < 100) {
+            return v < 0.5 ? "Olive" : "Lime";
+        }
+
+        if (h < 160) {
+            return v < 0.4 ? "Dark Green" : "Green";
+        }
+
+        if (h < 190) {
+            return "Teal";
+        }
+
+        if (h < 215) {
+            return s < 0.5 && v > 0.7
+                ? "Light Blue"
+                : "Cyan";
+        }
+
+        if (h < 255) {
+
+            return v < 0.45
+                ? "Navy"
+                : (
+                    s < 0.5 && v > 0.7
+                    ? "Light Blue"
+                    : "Blue"
+                );
+        }
+
+        if (h < 285) {
+            return s < 0.5 && v > 0.7
+                ? "Lavender"
+                : "Purple";
+        }
+
+        if (h < 330) {
+            return s < 0.5 && v > 0.7
+                ? "Pink"
+                : "Magenta";
+        }
+
+        return s < 0.6 && v > 0.7
+            ? "Pink"
+            : "Rose";
     }
 
-    tempCanvas.width = 100;
-    tempCanvas.height = 100;
+    function primaryMix(r, g, b) {
 
-    tempCtx.drawImage(
-        image,
-        sx,
-        sy,
-        sw,
-        sh,
-        0,
-        0,
-        100,
-        100
-    );
+        const total = r + g + b;
 
-    const data = tempCtx.getImageData(
-        0,
-        0,
-        100,
-        100
-    ).data;
+        if (total < 1) {
 
-    const buckets = {};
-
-    let total = 0;
-
-    for (let i = 0; i < data.length; i += 16) {
-        const r = data[i];
-        const g = data[i + 1];
-        const b = data[i + 2];
-
-        const name = getColorName(r, g, b);
-
-        if (!buckets[name]) {
-            buckets[name] = {
-                name,
-                count: 0,
-                r: 0,
-                g: 0,
-                b: 0
+            return {
+                pct: "R0% G0% B0%",
+                made: "Black"
             };
         }
 
-        buckets[name].count++;
+        return {
 
-        buckets[name].r += r;
-        buckets[name].g += g;
-        buckets[name].b += b;
+            pct:
+                `Red ${Math.round(r / total * 100)}% · ` +
+                `Green ${Math.round(g / total * 100)}% · ` +
+                `Blue ${Math.round(b / total * 100)}%`,
 
-        total++;
+            made: "RGB color composition"
+        };
     }
 
-    return Object.values(buckets)
-        .sort((a, b) => b.count - a.count)
-        .slice(0, 4)
-        .map(item => {
+    // Analyze only the center scan area
+    function analyze() {
+
+        const x = Math.floor(
+            view.width * (1 - ROI_WIDTH) / 2
+        );
+
+        const y = Math.floor(
+            view.height * (1 - ROI_HEIGHT) / 2
+        );
+
+        const w = Math.floor(
+            view.width * ROI_WIDTH
+        );
+
+        const h = Math.floor(
+            view.height * ROI_HEIGHT
+        );
+
+        const pixels = ctx.getImageData(
+            x,
+            y,
+            w,
+            h
+        ).data;
+
+        const buckets = {};
+
+        let total = 0;
+
+        // Sampling step to improve performance on phones
+        const step = 16;
+
+        for (let i = 0; i < pixels.length; i += step) {
+
+            const r = pixels[i];
+            const g = pixels[i + 1];
+            const b = pixels[i + 2];
+
+            if (
+                r === undefined ||
+                g === undefined ||
+                b === undefined
+            ) {
+                continue;
+            }
+
+            const hsv = rgb2hsv(r, g, b);
+
+            const name = nameColor(
+                hsv.h,
+                hsv.s,
+                hsv.v
+            );
+
+            if (!buckets[name]) {
+
+                buckets[name] = {
+                    name: name,
+                    count: 0,
+                    r: 0,
+                    g: 0,
+                    b: 0
+                };
+            }
+
+            const item = buckets[name];
+
+            item.count++;
+
+            item.r += r;
+            item.g += g;
+            item.b += b;
+
+            total++;
+        }
+
+        const ranked = Object.values(buckets).sort(
+            (a, b) => b.count - a.count
+        );
+
+        const shown = ranked
+            .filter(item => {
+                return item.count / total * 100 >= MIN_SHARE;
+            })
+            .slice(0, MAX_COLORS);
+
+        render(shown, total);
+    }
+
+    function render(items, total) {
+
+        listEl.textContent = "";
+
+        if (!items.length || total === 0) {
+
+            const empty = document.createElement("div");
+
+            empty.className = "mix";
+
+            empty.textContent =
+                "No clear colors found. Try better lighting or another image.";
+
+            listEl.append(empty);
+
+            return;
+        }
+
+        // Combined composition summary
+        const summary = document.createElement("div");
+
+        summary.className = "summary";
+
+        const summaryTitle = document.createElement("div");
+
+        summaryTitle.className = "summary-title";
+
+        summaryTitle.textContent =
+            "Combined Color Composition";
+
+        const summaryText = document.createElement("div");
+
+        summaryText.className = "summary-text";
+
+        summaryText.textContent =
+            items.map(item => {
+                return item.name + " " +
+                    (item.count / total * 100).toFixed(1) + "%";
+            }).join(" + ");
+
+        summary.append(
+            summaryTitle,
+            summaryText
+        );
+
+        listEl.append(summary);
+
+        items.forEach(item => {
+
+            const pct = item.count / total * 100;
+
             const r = Math.round(item.r / item.count);
             const g = Math.round(item.g / item.count);
             const b = Math.round(item.b / item.count);
 
-            return {
-                name: item.name,
-                percentage: item.count / total * 100,
-                rgb: `RGB(${r}, ${g}, ${b})`,
-                hex: "#" + [r, g, b]
-                    .map(v => v.toString(16).padStart(2, "0"))
-                    .join(""),
-                r,
-                g,
-                b
-            };
-        });
-}
-
-function drawBoxes(predictions) {
-    ctx.lineWidth = 3;
-    ctx.font = "bold 16px Arial";
-
-    predictions.forEach(p => {
-        const [x, y, w, h] = p.bbox;
-
-        ctx.strokeStyle = "#00ff88";
-        ctx.strokeRect(x, y, w, h);
-
-        const label =
-            p.class + " " +
-            Math.round(p.score * 100) + "%";
-
-        const textWidth = ctx.measureText(label).width;
-
-        ctx.fillStyle = "#00ff88";
-
-        ctx.fillRect(
-            x,
-            Math.max(0, y - 25),
-            textWidth + 12,
-            25
-        );
-
-        ctx.fillStyle = "#101010";
-
-        ctx.fillText(
-            label,
-            x + 6,
-            Math.max(18, y - 7)
-        );
-    });
-}
-
-function showObjects(predictions) {
-    objectsEl.innerHTML = "";
-
-    if (!predictions.length) {
-        objectsEl.textContent = "No object detected. Try another view.";
-        return;
-    }
-
-    predictions.forEach(p => {
-        const div = document.createElement("div");
-
-        div.className = "object-item";
-
-        div.textContent =
-            p.class + " - " +
-            Math.round(p.score * 100) + "% confidence";
-
-        objectsEl.appendChild(div);
-    });
-}
-
-function showColors(predictions, image) {
-    resultsEl.innerHTML = "";
-
-    if (!predictions.length) {
-        resultsEl.textContent =
-            "No detected objects to analyze.";
-        return;
-    }
-
-    predictions.forEach((p, index) => {
-        const title = document.createElement("h3");
-
-        title.textContent =
-            "Object " + (index + 1) + ": " + p.class;
-
-        resultsEl.appendChild(title);
-
-        const colors = analyzeObject(image, p.bbox);
-
-        colors.forEach(c => {
             const row = document.createElement("div");
 
-            row.className = "color-item";
+            row.className = "item";
 
-            const swatch = document.createElement("div");
+            const sw = document.createElement("div");
 
-            swatch.className = "swatch";
-            swatch.style.background = c.hex;
+            sw.className = "sw";
+
+            sw.style.background =
+                `rgb(${r},${g},${b})`;
 
             const info = document.createElement("div");
 
-            info.className = "color-info";
+            info.className = "info";
 
-            const name = document.createElement("strong");
+            const top = document.createElement("div");
 
-            name.textContent =
-                c.name + " - " +
-                c.percentage.toFixed(1) + "%";
+            top.className = "top";
 
-            const rgb = document.createElement("div");
+            const name = document.createElement("span");
 
-            rgb.textContent = c.rgb;
+            name.textContent = item.name;
+
+            const percent = document.createElement("span");
+
+            percent.textContent =
+                pct.toFixed(1) + "%";
+
+            top.append(
+                name,
+                percent
+            );
 
             const bar = document.createElement("div");
 
-            bar.className = "color-bar";
+            bar.className = "bar";
 
-            const fill = document.createElement("div");
+            const fill = document.createElement("i");
 
-            fill.className = "color-fill";
-            fill.style.width = c.percentage + "%";
+            fill.style.width =
+                Math.max(2, pct) + "%";
 
-            bar.appendChild(fill);
+            bar.append(fill);
 
-            info.append(name, rgb, bar);
+            const mix = primaryMix(r, g, b);
 
-            row.append(swatch, info);
+            const mixEl = document.createElement("div");
 
-            resultsEl.appendChild(row);
+            mixEl.className = "mix";
+
+            mixEl.textContent =
+                `RGB(${r}, ${g}, ${b}) · ${mix.pct}`;
+
+            info.append(
+                top,
+                bar,
+                mixEl
+            );
+
+            row.append(
+                sw,
+                info
+            );
+
+            listEl.append(row);
         });
-    });
-}
+    }
 
-async function detectLoop() {
-    if (detecting || stopped) return;
+    // Draw camera or photo to canvas
+    function drawSource() {
 
-    detecting = true;
+        let w = 0;
+        let h = 0;
 
-    try {
-        if (video.videoWidth && video.videoHeight) {
-            canvas.width = video.videoWidth;
-            canvas.height = video.videoHeight;
+        if (source === "video") {
 
-            ctx.drawImage(
-                video,
-                0,
-                0,
-                canvas.width,
-                canvas.height
-            );
+            w = video.videoWidth;
+            h = video.videoHeight;
 
-            const predictions = await model.detect(video);
+        } else if (photoImg) {
 
-            const detected = predictions
-                .filter(p => p.score >= MIN_SCORE)
-                .slice(0, MAX_OBJECTS);
-
-            showObjects(detected);
-            showColors(detected, video);
-
-            ctx.drawImage(
-                video,
-                0,
-                0,
-                canvas.width,
-                canvas.height
-            );
-
-            drawBoxes(detected);
-
-            showMessage(
-                detected.length
-                    ? ""
-                    : "Searching for objects..."
-            );
+            w = photoImg.naturalWidth;
+            h = photoImg.naturalHeight;
         }
 
-    } catch (error) {
-        showMessage("Detection error. Please restart camera.");
-    }
-
-    detecting = false;
-
-    if (!stopped) {
-        setTimeout(detectLoop, 400);
-    }
-}
-
-async function analyzePhoto(file) {
-    stopCamera();
-
-    if (!model) {
-        showMessage("AI model is still loading.");
-        return;
-    }
-
-    const img = new Image();
-
-    img.onload = async function() {
-        currentImage = img;
-        source = "photo";
-
-        canvas.width = img.naturalWidth;
-        canvas.height = img.naturalHeight;
-
-        ctx.drawImage(
-            img,
-            0,
-            0,
-            canvas.width,
-            canvas.height
-        );
-
-        showMessage("Detecting objects...");
-
-        const predictions = await model.detect(img);
-
-        const detected = predictions
-            .filter(p => p.score >= MIN_SCORE)
-            .slice(0, MAX_OBJECTS);
-
-        showObjects(detected);
-        showColors(detected, img);
-
-        ctx.drawImage(
-            img,
-            0,
-            0,
-            canvas.width,
-            canvas.height
-        );
-
-        drawBoxes(detected);
-
-        showMessage(
-            detected.length
-                ? ""
-                : "No object detected in this photo."
-        );
-    };
-
-    img.onerror = function() {
-        showMessage("Could not load photo.");
-    };
-
-    img.src = URL.createObjectURL(file);
-}
-
-document.getElementById("start")
-    .addEventListener("click", startCamera);
-
-document.getElementById("flip")
-    .addEventListener("click", flipCamera);
-
-document.getElementById("photo")
-    .addEventListener("change", event => {
-        const file = event.target.files[0];
-
-        if (file) {
-            analyzePhoto(file);
+        if (!w || !h) {
+            return false;
         }
-    });
 
-document.addEventListener("visibilitychange", () => {
-    if (document.hidden) {
-        stopCamera();
+        const scale = Math.min(
+            1,
+            960 / Math.max(w, h)
+        );
+
+        const cw = Math.round(w * scale);
+        const ch = Math.round(h * scale);
+
+        if (
+            view.width !== cw ||
+            view.height !== ch
+        ) {
+
+            view.width = cw;
+            view.height = ch;
+        }
+
+        ctx.save();
+
+        if (
+            source === "video" &&
+            facing === "user"
+        ) {
+
+            ctx.translate(cw, 0);
+            ctx.scale(-1, 1);
+        }
+
+        ctx.drawImage(
+            source === "video" ? video : photoImg,
+            0,
+            0,
+            cw,
+            ch
+        );
+
+        ctx.restore();
+
+        return true;
     }
-});
 
-loadModel();
+    // Draw visual scanning guide after analysis
+    function drawScanGuide() {
+
+        const x = view.width * (1 - ROI_WIDTH) / 2;
+        const y = view.height * (1 - ROI_HEIGHT) / 2;
+
+        const w = view.width * ROI_WIDTH;
+        const h = view.height * ROI_HEIGHT;
+
+        // Dim the outside area
+        ctx.fillStyle = "rgba(0,0,0,0.38)";
+
+        ctx.fillRect(
+            0,
+            0,
+            view.width,
+            y
+        );
+
+        ctx.fillRect(
+            0,
+            y + h,
+            view.width,
+            view.height - y - h
+        );
+
+        ctx.fillRect(
+            0,
+            y,
+            x,
+            h
+        );
+
+        ctx.fillRect(
+            x + w,
+            y,
+            view.width - x - w,
+            h
+        );
+
+        // Green scan frame
+        ctx.strokeStyle = "#00ff9d";
+
+        ctx.lineWidth = Math.max(
+            3,
+            view.width / 180
+        );
+
+        ctx.strokeRect(
+            x,
+            y,
+            w,
+            h
+        );
+    }
+
+    function loop() {
+
+        if (drawSource()) {
+
+            const now = performance.now();
+
+            if (now - lastAnalysis > 700) {
+
+                // Analyze BEFORE drawing guide
+                analyze();
+
+                lastAnalysis = now;
+            }
+
+            drawScanGuide();
+        }
+
+        if (source === "video") {
+
+            raf = requestAnimationFrame(loop);
+        }
+    }
+
+    document.getElementById("start")
+        .addEventListener("click", startCamera);
+
+    document.getElementById("flip")
+        .addEventListener("click", () => {
+
+            facing = facing === "environment"
+                ? "user"
+                : "environment";
+
+            startCamera();
+        });
+
+    document.getElementById("photo")
+        .addEventListener("change", event => {
+
+            const file =
+                event.target.files &&
+                event.target.files[0];
+
+            if (!file) {
+                return;
+            }
+
+            stopCamera();
+
+            const img = new Image();
+
+            img.onload = () => {
+
+                photoImg = img;
+
+                source = "photo";
+
+                setMsg("");
+
+                drawSource();
+
+                analyze();
+
+                drawScanGuide();
+
+                URL.revokeObjectURL(img.src);
+            };
+
+            img.onerror = () => {
+
+                setMsg(
+                    "Could not open this image. Please choose another photo."
+                );
+            };
+
+            img.src = URL.createObjectURL(file);
+        });
+
+    document.addEventListener(
+        "visibilitychange",
+        () => {
+
+            if (document.hidden) {
+                stopCamera();
+            }
+        }
+    );
+
+})();
