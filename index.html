@@ -1,3 +1,4 @@
+
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -7,57 +8,69 @@
     <title>Color Wheel Analyzer</title>
 
     <link rel="stylesheet" href="style.css">
-
-    <!-- TensorFlow.js -->
-    <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.22.0"></script>
-
-    <!-- AI Object Detection -->
-    <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd@2.2.3"></script>
 </head>
 <body>
 
     <h1>Color Wheel Analyzer</h1>
-    <p class="subtitle">AI Object Detection and Color Analysis</p>
+
+    <p class="subtitle">
+        Scan an object to analyze its combined colors and percentages.
+    </p>
 
     <div class="stage">
+
         <canvas id="view" width="640" height="480"></canvas>
 
-        <div id="msg" class="msg">
-            Loading AI model...
+        <div class="msg" id="msg">
+            Tap Start Camera or Upload Photo.
         </div>
+
+    </div>
+
+    <div class="scan-info">
+        <span class="scan-dot"></span>
+        Scan the object inside the green box
+    </div>
+
+    <div class="panel">
+
+        <h2>Combined Color Analysis</h2>
+
+        <div id="list">
+            <div class="mix">
+                Detected colors and percentages will appear here.
+            </div>
+        </div>
+
     </div>
 
     <div class="row">
-        <button id="start">Start Camera</button>
-        <button id="flip" class="sec">Flip Camera</button>
+
+        <button id="start">
+            Start Camera
+        </button>
+
+        <button id="flip" class="sec">
+            Flip Camera
+        </button>
+
     </div>
 
     <div class="row">
+
         <label class="btn">
             Upload Photo
             <input type="file" id="photo" accept="image/*">
         </label>
+
     </div>
 
-    <h2>Detected Objects</h2>
-
-    <div id="objects" class="panel">
-        Waiting for object detection...
+    <div class="hint">
+        Place the object inside the green scanning area.
+        Only the scanning area is analyzed.
     </div>
-
-    <h2>Object Color Analysis</h2>
-
-    <div id="results" class="panel">
-        Colors will appear after an object is detected.
-    </div>
-
-    <p class="hint">
-        The AI detects objects and analyzes colors only inside
-        the detected object boxes. Background colors are excluded.
-    </p>
 
     <script src="script.js"></script>
 
 </body>
 </html>
-
