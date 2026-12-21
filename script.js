@@ -24,7 +24,7 @@
     // Detection settings
     const BG_SAMPLE_MARGIN = 12;
     const COLOR_DIST_THRESH = 38;
-    const MIN_OBJECT_PIXELS = 250;   // minimum size of the main object
+    const MIN_OBJECT_PIXELS = 250;
 
     function setMsg(text) {
         msg.style.display = text ? "flex" : "none";
@@ -122,7 +122,6 @@
         let currentLabel = 0;
         const sizes = [0];
 
-        // 4-connected flood fill
         function flood(x, y, label) {
             const stack = [[x, y]];
             let count = 0;
@@ -156,7 +155,6 @@
             }
         }
 
-        // Find largest label
         let maxLabel = 0;
         let maxSize = 0;
         for (let i = 1; i < sizes.length; i++) {
@@ -168,7 +166,6 @@
 
         if (maxSize < MIN_OBJECT_PIXELS) return null;
 
-        // Create final mask with only the largest blob
         const finalMask = new Uint8Array(width * height);
         for (let i = 0; i < labels.length; i++) {
             if (labels[i] === maxLabel) finalMask[i] = 1;
@@ -312,7 +309,7 @@
         colors.forEach(c => {
             html += `
                 <div class="item">
-                    <div class="sw" style="background:rgb(\( {c.r}, \){c.g},${c.b})"></div>
+                    <div class="sw" style="background-color: rgb(${c.r}, ${c.g}, ${c.b}) !important;"></div>
                     <div class="info">
                         <div class="top">
                             <span>${c.name}</span>
